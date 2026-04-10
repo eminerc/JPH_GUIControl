@@ -352,11 +352,24 @@ function renderSequence() {
   empty.style.display = "none";
   sequence.forEach((step, i) => {
     const li = document.createElement("li");
-    li.innerHTML = `
-      <span class="step-num">${i + 1}.</span>
-      <span class="step-label">${step.label}</span>
-      <button class="btn-remove" onclick="removeStep(${i})" title="Remove">×</button>
-    `;
+
+    const numSpan = document.createElement("span");
+    numSpan.className = "step-num";
+    numSpan.textContent = `${i + 1}.`;
+
+    const labelSpan = document.createElement("span");
+    labelSpan.className = "step-label";
+    labelSpan.textContent = step.label;
+
+    const removeBtn = document.createElement("button");
+    removeBtn.className = "btn-remove";
+    removeBtn.title = "Remove";
+    removeBtn.textContent = "×";
+    removeBtn.addEventListener("click", () => removeStep(i));
+
+    li.appendChild(numSpan);
+    li.appendChild(labelSpan);
+    li.appendChild(removeBtn);
     list.appendChild(li);
   });
 }
