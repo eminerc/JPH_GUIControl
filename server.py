@@ -1,6 +1,7 @@
 # server.py
 import asyncio
 import json
+import logging
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import Optional
@@ -34,6 +35,14 @@ class AppState:
 
 
 state = AppState()
+_bus_lock: Optional[asyncio.Lock] = None
+
+
+async def _get_lock() -> asyncio.Lock:
+    global _bus_lock
+    if _bus_lock is None:
+        _bus_lock = asyncio.Lock()
+    return _bus_lock
 
 
 async def poll_loop():
@@ -52,8 +61,8 @@ async def poll_loop():
                         dead.append(ws)
                 for ws in dead:
                     state.clients.remove(ws)
-            except Exception:
-                pass
+            except Exception as exc:
+                logging.warning("poll_loop error: %s", exc)
 
 
 @asynccontextmanager
@@ -61,6 +70,10 @@ async def lifespan(app: FastAPI):
     task = asyncio.create_task(poll_loop())
     yield
     task.cancel()
+    try:
+        await task
+    except asyncio.CancelledError:
+        pass
 
 
 app = FastAPI(lifespan=lifespan)
@@ -130,7 +143,10 @@ async def ws_endpoint(websocket: WebSocket):
     try:
         while True:
             raw = await websocket.receive_text()
-            msg = json.loads(raw)
+            try:
+                msg = json.loads(raw)
+            except json.JSONDecodeError:
+                continue  # skip malformed message, keep connection alive
             await _handle_ws(msg)
     except WebSocketDisconnect:
         pass
@@ -140,19 +156,29 @@ async def ws_endpoint(websocket: WebSocket):
 
 
 async def _handle_ws(msg: dict):
-    if msg["type"] == "move":
-        motor_id = msg["motor_id"]
-        delta = msg["delta"]
-        if state.bus.is_connected:
-            new_pos = max(0, min(4095, state.positions.get(motor_id, 2048) + delta))
-            state.bus.set_position(motor_id, new_pos)
-            state.positions[motor_id] = new_pos
+    msg_type = msg.get("type")
 
-    elif msg["type"] == "play_sequence":
-        steps = msg["steps"]
-        if not state.bus.is_connected:
+    if msg_type == "move":
+        motor_id = msg.get("motor_id")
+        delta = msg.get("delta")
+        if not isinstance(motor_id, int) or not isinstance(delta, (int, float)):
             return
-        for step in steps:
-            state.bus.set_position(step["motor_id"], step["target"])
-            state.positions[step["motor_id"]] = step["target"]
-            await asyncio.sleep(0.6)
+        if state.bus.is_connected:
+            async with (await _get_lock()):
+                new_pos = max(0, min(4095, state.positions.get(motor_id, 2048) + int(delta)))
+                state.bus.set_position(motor_id, new_pos)
+                state.positions[motor_id] = new_pos
+
+    elif msg_type == "play_sequence":
+        steps = msg.get("steps")
+        if not isinstance(steps, list) or not state.bus.is_connected:
+            return
+        async with (await _get_lock()):
+            for step in steps:
+                motor_id = step.get("motor_id")
+                target = step.get("target")
+                if not isinstance(motor_id, int) or not isinstance(target, int):
+                    continue
+                state.bus.set_position(motor_id, target)
+                state.positions[motor_id] = target
+                await asyncio.sleep(0.6)
