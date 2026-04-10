@@ -58,15 +58,21 @@ class ServoBus:
         header = self._serial.read(5)
         if len(header) < 5 or header[0] != 0xFF or header[1] != 0xFF:
             return None
+        servo_id = header[2]
         data_len = header[3] - 2  # strip ERR byte and CSUM byte
         data = self._serial.read(data_len + 1)  # data bytes + CSUM
-        if len(data) < data_len:
+        if len(data) < data_len + 1:
+            return None
+        response_csum = self._checksum([servo_id, header[3], header[4]] + list(data[:data_len]))
+        if data[data_len] != response_csum:
             return None
         if data_len == 2:
             return data[0] | (data[1] << 8)
         return data[0]
 
     def read_positions(self) -> dict[int, int]:
+        if not self.is_connected:
+            return {}
         positions = {}
         for sid in self.servo_ids:
             val = self._read_packet(sid, ADDR_PRESENT_POSITION, 2)
@@ -75,6 +81,9 @@ class ServoBus:
         return positions
 
     def set_position(self, servo_id: int, position: int, speed: int = 500):
+        if not self.is_connected:
+            raise RuntimeError("ServoBus is not connected")
         position = max(0, min(4095, position))
+        speed = max(0, min(4095, speed))
         self._write_packet(servo_id, ADDR_MOVING_SPEED, speed)
         self._write_packet(servo_id, ADDR_GOAL_POSITION, position)
