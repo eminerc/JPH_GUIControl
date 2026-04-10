@@ -1,0 +1,365 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>SO-ARM100 Control Center</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    background: #0f1117;
+    color: #e2e8f0;
+    min-height: 100vh;
+    padding: 24px;
+  }
+
+  h1 { font-size: 20px; font-weight: 700; color: #a78bfa; margin-bottom: 4px; }
+  .subtitle { font-size: 13px; color: #475569; margin-bottom: 24px; }
+
+  /* Connection bar */
+  #conn-bar {
+    display: flex; align-items: center; gap: 10px;
+    background: #1a1d2e; border: 1px solid #2d3158;
+    border-radius: 8px; padding: 10px 14px; margin-bottom: 24px;
+  }
+  #conn-bar select {
+    background: #0f1117; color: #e2e8f0; border: 1px solid #334155;
+    border-radius: 6px; padding: 5px 10px; font-size: 13px;
+  }
+  .btn {
+    padding: 6px 16px; border-radius: 6px; border: none;
+    font-size: 13px; font-weight: 600; cursor: pointer;
+  }
+  .btn-connect  { background: #7c3aed; color: #fff; }
+  .btn-connect:hover  { background: #6d28d9; }
+  .btn-home     { background: #1e3a5f; color: #7dd3fc; border: 1px solid #1d4ed8; }
+  .btn-home:hover { background: #1e40af; }
+  .btn-add      { background: #14532d; color: #4ade80; border: 1px solid #166534; }
+  .btn-add:hover  { background: #166534; }
+  .btn-play     { background: #22c55e; color: #0f1117; }
+  .btn-play:hover { background: #16a34a; }
+  .btn-clear    { background: #334155; color: #94a3b8; }
+  .btn-clear:hover { background: #475569; }
+  .btn-remove   {
+    background: none; border: none; color: #475569;
+    cursor: pointer; font-size: 16px; padding: 0 4px; line-height: 1;
+  }
+  .btn-remove:hover { color: #ef4444; }
+  #status-dot {
+    width: 9px; height: 9px; border-radius: 50%;
+    background: #ef4444; flex-shrink: 0;
+    transition: background 0.3s;
+  }
+  #status-dot.connected { background: #22c55e; box-shadow: 0 0 6px #22c55e; }
+  #status-text { font-size: 12px; color: #64748b; }
+
+  /* Layout */
+  .layout { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+
+  /* Motor panel */
+  .panel {
+    background: #1a1d2e; border: 1px solid #2d3158;
+    border-radius: 10px; padding: 16px;
+  }
+  .panel-title {
+    font-size: 11px; font-weight: 600; letter-spacing: 0.1em;
+    text-transform: uppercase; color: #64748b; margin-bottom: 14px;
+  }
+
+  /* Motor rows */
+  .motor-row {
+    display: flex; align-items: center; gap: 12px;
+    padding: 10px 12px; border-radius: 8px; cursor: pointer;
+    border: 2px solid transparent; margin-bottom: 6px;
+    transition: border-color 0.15s, background 0.15s;
+    user-select: none;
+  }
+  .motor-row:hover { background: #232640; }
+  .motor-row.selected {
+    border-color: #7c3aed;
+    background: #1e1b40;
+  }
+  .motor-id {
+    width: 26px; height: 26px; border-radius: 50%;
+    background: #2d3158; display: flex; align-items: center;
+    justify-content: center; font-size: 12px; font-weight: 700;
+    color: #94a3b8; flex-shrink: 0;
+  }
+  .motor-row.selected .motor-id { background: #7c3aed; color: #fff; }
+  .motor-name { flex: 1; font-size: 13px; color: #cbd5e1; }
+  .motor-pos {
+    font-family: monospace; font-size: 13px; color: #a78bfa;
+    width: 46px; text-align: right;
+  }
+  .motor-deg { font-size: 11px; color: #475569; width: 52px; text-align: right; }
+
+  .hint {
+    font-size: 11px; color: #334155; margin-top: 10px;
+    text-align: center; letter-spacing: 0.03em;
+  }
+  .hint span { color: #475569; }
+
+  /* Sequence panel */
+  #seq-controls { display: flex; gap: 8px; margin-bottom: 12px; }
+  #seq-list { list-style: none; }
+  #seq-list li {
+    display: flex; align-items: center; gap: 8px;
+    padding: 8px 10px; border-radius: 6px;
+    background: #0f1117; margin-bottom: 4px;
+    font-size: 13px; color: #94a3b8;
+  }
+  #seq-list li .step-num {
+    font-size: 10px; color: #334155; width: 22px;
+    font-family: monospace;
+  }
+  #seq-list li .step-label { flex: 1; }
+  #seq-empty {
+    font-size: 13px; color: #334155; text-align: center;
+    padding: 20px 0;
+  }
+</style>
+</head>
+<body>
+
+<h1>SO-ARM100 Control Center</h1>
+<p class="subtitle">Click a motor to select it, then use ← → to move it.</p>
+
+<!-- Connection bar -->
+<div id="conn-bar">
+  <div id="status-dot"></div>
+  <select id="port-select"><option value="">Select port…</option></select>
+  <button class="btn btn-connect" id="btn-connect" onclick="toggleConnect()">Connect</button>
+  <button class="btn btn-home" onclick="sendHome()">Home All</button>
+  <span id="status-text">Not connected</span>
+</div>
+
+<div class="layout">
+
+  <!-- Motors -->
+  <div class="panel">
+    <div class="panel-title">Motors</div>
+    <div id="motors"></div>
+    <p class="hint">← / → to move &nbsp;·&nbsp; <span>step = 5°</span></p>
+  </div>
+
+  <!-- Sequence -->
+  <div class="panel">
+    <div class="panel-title">Sequence</div>
+    <div id="seq-controls">
+      <button class="btn btn-add" onclick="addStep()">+ Add Step</button>
+      <button class="btn btn-play" onclick="playSequence()">▶ Play</button>
+      <button class="btn btn-clear" onclick="clearSequence()">Clear</button>
+    </div>
+    <ul id="seq-list"></ul>
+    <p id="seq-empty">No steps yet. Move a motor and click + Add Step.</p>
+  </div>
+
+</div>
+
+<script>
+const MOTOR_NAMES = {
+  1: "Base Rotation",
+  2: "Shoulder Pitch",
+  3: "Elbow Pitch",
+  4: "Wrist Pitch",
+  5: "Wrist Roll",
+  6: "Gripper",
+};
+const STEP_DELTA = 68; // ~5 degrees in servo units (5 * 4095 / 300)
+
+let ws = null;
+let selectedMotor = null;
+let positions = { 1: 2048, 2: 2048, 3: 2048, 4: 2048, 5: 2048, 6: 2048 };
+let sequence = [];
+let connected = false;
+
+// --- Init ---
+
+window.onload = async () => {
+  buildMotorRows();
+  await loadPorts();
+  connectWs();
+};
+
+function buildMotorRows() {
+  const container = document.getElementById("motors");
+  [1, 2, 3, 4, 5, 6].forEach(id => {
+    const row = document.createElement("div");
+    row.className = "motor-row";
+    row.id = `motor-row-${id}`;
+    row.onclick = () => selectMotor(id);
+    row.innerHTML = `
+      <div class="motor-id">${id}</div>
+      <div class="motor-name">${MOTOR_NAMES[id]}</div>
+      <div class="motor-pos" id="pos-${id}">2048</div>
+      <div class="motor-deg" id="deg-${id}">0.0°</div>
+    `;
+    container.appendChild(row);
+  });
+}
+
+async function loadPorts() {
+  const sel = document.getElementById("port-select");
+  try {
+    const res = await fetch("/api/ports");
+    const { ports } = await res.json();
+    sel.innerHTML = '<option value="">Select port…</option>';
+    ports.forEach(p => {
+      const opt = document.createElement("option");
+      opt.value = p;
+      opt.textContent = p;
+      sel.appendChild(opt);
+    });
+  } catch (e) {
+    console.error("Could not load ports", e);
+  }
+}
+
+// --- WebSocket ---
+
+function connectWs() {
+  ws = new WebSocket(`ws://${location.host}/ws`);
+  ws.onmessage = (e) => {
+    const msg = JSON.parse(e.data);
+    if (msg.type === "state") {
+      connected = msg.connected;
+      updateConnectionUI(connected);
+      msg.motors.forEach(m => {
+        positions[m.id] = m.pos;
+        updateMotorDisplay(m.id, m.pos);
+      });
+    }
+  };
+  ws.onclose = () => setTimeout(connectWs, 2000);
+}
+
+function wsSend(obj) {
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify(obj));
+  }
+}
+
+// --- Motor selection & movement ---
+
+function selectMotor(id) {
+  selectedMotor = id;
+  document.querySelectorAll(".motor-row").forEach(r => r.classList.remove("selected"));
+  document.getElementById(`motor-row-${id}`).classList.add("selected");
+}
+
+document.addEventListener("keydown", (e) => {
+  if (!selectedMotor) return;
+  let delta = 0;
+  if (e.key === "ArrowLeft")  { delta = -STEP_DELTA; e.preventDefault(); }
+  if (e.key === "ArrowRight") { delta =  STEP_DELTA; e.preventDefault(); }
+  if (delta === 0) return;
+  if (!connected) { flashStatus("Not connected"); return; }
+  wsSend({ type: "move", motor_id: selectedMotor, delta });
+  // Optimistic update
+  positions[selectedMotor] = Math.max(0, Math.min(4095, positions[selectedMotor] + delta));
+  updateMotorDisplay(selectedMotor, positions[selectedMotor]);
+});
+
+function updateMotorDisplay(id, pos) {
+  const deg = (pos * 300 / 4095 - 150).toFixed(1);
+  const posEl = document.getElementById(`pos-${id}`);
+  const degEl = document.getElementById(`deg-${id}`);
+  if (posEl) posEl.textContent = pos;
+  if (degEl) degEl.textContent = `${deg}°`;
+}
+
+// --- Connection ---
+
+async function toggleConnect() {
+  const port = document.getElementById("port-select").value;
+  if (connected) {
+    await fetch("/api/disconnect", { method: "POST" });
+    return;
+  }
+  if (!port) { flashStatus("Select a port first"); return; }
+  const res = await fetch("/api/connect", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ port }),
+  });
+  if (!res.ok) {
+    const err = await res.json();
+    flashStatus(err.detail?.error || "Connection failed");
+  }
+}
+
+function updateConnectionUI(isConnected) {
+  document.getElementById("status-dot").className = isConnected ? "connected" : "";
+  document.getElementById("status-text").textContent = isConnected ? "Connected" : "Not connected";
+  document.getElementById("btn-connect").textContent = isConnected ? "Disconnect" : "Connect";
+}
+
+async function sendHome() {
+  const res = await fetch("/api/home", { method: "POST" });
+  if (!res.ok) flashStatus("Not connected");
+}
+
+function flashStatus(msg) {
+  const el = document.getElementById("status-text");
+  const prev = el.textContent;
+  el.textContent = msg;
+  el.style.color = "#f87171";
+  setTimeout(() => { el.textContent = prev; el.style.color = ""; }, 2000);
+}
+
+// --- Sequence ---
+
+function addStep() {
+  if (!selectedMotor) { flashStatus("Select a motor first"); return; }
+  const pos = positions[selectedMotor];
+  const deg = (pos * 300 / 4095 - 150).toFixed(1);
+  sequence.push({
+    motor_id: selectedMotor,
+    target: pos,
+    label: `Motor ${selectedMotor} · ${MOTOR_NAMES[selectedMotor]} → ${deg}°`,
+  });
+  renderSequence();
+}
+
+function removeStep(index) {
+  sequence.splice(index, 1);
+  renderSequence();
+}
+
+function clearSequence() {
+  sequence = [];
+  renderSequence();
+}
+
+function playSequence() {
+  if (!connected) { flashStatus("Not connected"); return; }
+  if (sequence.length === 0) { flashStatus("No steps in sequence"); return; }
+  wsSend({
+    type: "play_sequence",
+    steps: sequence.map(s => ({ motor_id: s.motor_id, target: s.target })),
+  });
+}
+
+function renderSequence() {
+  const list = document.getElementById("seq-list");
+  const empty = document.getElementById("seq-empty");
+  list.innerHTML = "";
+  if (sequence.length === 0) {
+    empty.style.display = "";
+    return;
+  }
+  empty.style.display = "none";
+  sequence.forEach((step, i) => {
+    const li = document.createElement("li");
+    li.innerHTML = `
+      <span class="step-num">${i + 1}.</span>
+      <span class="step-label">${step.label}</span>
+      <button class="btn-remove" onclick="removeStep(${i})" title="Remove">×</button>
+    `;
+    list.appendChild(li);
+  });
+}
+</script>
+</body>
+</html>
