@@ -94,6 +94,48 @@
   }
   .motor-deg { font-size: 11px; color: #475569; width: 52px; text-align: right; }
 
+  /* Per-motor joystick (1D: left = decrease, right = increase) */
+  .motor-joy {
+    flex-shrink: 0;
+    width: 112px;
+    touch-action: none;
+  }
+  .motor-joy-track {
+    position: relative;
+    height: 28px;
+    border-radius: 14px;
+    background: #0f1117;
+    border: 1px solid #2d3158;
+    cursor: grab;
+  }
+  .motor-joy-track:active { cursor: grabbing; }
+  .motor-joy-track::before {
+    content: "";
+    position: absolute;
+    left: 50%;
+    top: 4px;
+    bottom: 4px;
+    width: 2px;
+    margin-left: -1px;
+    background: #334155;
+    border-radius: 1px;
+    pointer-events: none;
+  }
+  .motor-joy-knob {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 22px;
+    height: 22px;
+    margin: -11px 0 0 -11px;
+    border-radius: 50%;
+    background: linear-gradient(145deg, #8b5cf6, #6d28d9);
+    box-shadow: 0 2px 6px rgba(0,0,0,0.35);
+    pointer-events: none;
+    transition: transform 0.08s ease-out;
+  }
+  .motor-joy-knob.dragging { transition: none; }
+
   .hint {
     font-size: 11px; color: #334155; margin-top: 10px;
     text-align: center; letter-spacing: 0.03em;
@@ -123,7 +165,7 @@
 <body>
 
 <h1>SO-ARM100 Control Center</h1>
-<p class="subtitle">Click a motor to select it, then use ← → to move it.</p>
+<p class="subtitle">Drag a motor’s joystick to move it, or select a row and use ← → for the sequence recorder.</p>
 
 <!-- Connection bar -->
 <div id="conn-bar">
@@ -140,7 +182,7 @@
   <div class="panel">
     <div class="panel-title">Motors</div>
     <div id="motors"></div>
-    <p class="hint">← / → to move &nbsp;·&nbsp; <span>step = 5°</span></p>
+    <p class="hint">Joysticks move directly &nbsp;·&nbsp; ← / → when a row is selected &nbsp;·&nbsp; <span>step ≈ 5°</span></p>
   </div>
 
   <!-- Sequence -->
@@ -167,12 +209,19 @@ const MOTOR_NAMES = {
   6: "Gripper",
 };
 const STEP_DELTA = 68; // ~5 degrees in servo units (5 * 4095 / 300)
+const JOYSTICK_HZ = 12;
+const JOY_DEAD_ZONE = 0.12;
+const JOY_GAIN = 2.4; // delta multiplier vs keyboard step per tick
 
 let ws = null;
 let selectedMotor = null;
 let positions = { 1: 2048, 2: 2048, 3: 2048, 4: 2048, 5: 2048, 6: 2048 };
 let sequence = [];
 let connected = false;
+
+/** @type {Record<number, number>} normalized stick position -1..1 per motor (0 = center) */
+let joystickNorm = {};
+let joystickTickTimer = null;
 
 // --- Init ---
 
@@ -192,11 +241,89 @@ function buildMotorRows() {
     row.innerHTML = `
       <div class="motor-id">${id}</div>
       <div class="motor-name">${MOTOR_NAMES[id]}</div>
+      <div class="motor-joy" data-motor-id="${id}">
+        <div class="motor-joy-track">
+          <div class="motor-joy-knob"></div>
+        </div>
+      </div>
       <div class="motor-pos" id="pos-${id}">2048</div>
       <div class="motor-deg" id="deg-${id}">0.0°</div>
     `;
     container.appendChild(row);
+    setupMotorJoystick(row, id);
   });
+}
+
+function setupMotorJoystick(row, motorId) {
+  const track = row.querySelector(".motor-joy-track");
+  const knob = row.querySelector(".motor-joy-knob");
+  const joy = row.querySelector(".motor-joy");
+  joy.addEventListener("click", (e) => e.stopPropagation());
+
+  const applyPointer = (e) => {
+    const rect = track.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2;
+    const knobR = 11;
+    const half = Math.max(8, rect.width / 2 - knobR - 2);
+    let norm = (e.clientX - cx) / half;
+    norm = Math.max(-1, Math.min(1, norm));
+    knob.style.transform = `translateX(${norm * half}px)`;
+    const dead = Math.abs(norm) < JOY_DEAD_ZONE ? 0 : norm;
+    joystickNorm[motorId] = dead;
+  };
+
+  const release = (e) => {
+    if (!track.hasPointerCapture(e.pointerId)) return;
+    e.stopPropagation();
+    track.releasePointerCapture(e.pointerId);
+    knob.classList.remove("dragging");
+    knob.style.transform = "";
+    delete joystickNorm[motorId];
+    stopJoystickTickIfIdle();
+  };
+
+  track.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    e.stopPropagation();
+    track.setPointerCapture(e.pointerId);
+    knob.classList.add("dragging");
+    applyPointer(e);
+    startJoystickTick();
+  });
+  track.addEventListener("pointermove", (e) => {
+    if (!track.hasPointerCapture(e.pointerId)) return;
+    e.stopPropagation();
+    applyPointer(e);
+  });
+  track.addEventListener("pointerup", release);
+  track.addEventListener("pointercancel", release);
+}
+
+function startJoystickTick() {
+  if (joystickTickTimer != null) return;
+  const ms = Math.round(1000 / JOYSTICK_HZ);
+  joystickTickTimer = setInterval(joystickTick, ms);
+}
+
+function stopJoystickTickIfIdle() {
+  if (Object.keys(joystickNorm).length === 0 && joystickTickTimer != null) {
+    clearInterval(joystickTickTimer);
+    joystickTickTimer = null;
+  }
+}
+
+function joystickTick() {
+  for (const idStr of Object.keys(joystickNorm)) {
+    const norm = joystickNorm[idStr];
+    if (norm === 0) continue;
+    if (!connected) continue;
+    const motorId = parseInt(idStr, 10);
+    const delta = Math.round(norm * STEP_DELTA * JOY_GAIN);
+    if (delta === 0) continue;
+    wsSend({ type: "move", motor_id: motorId, delta });
+    positions[motorId] = Math.max(0, Math.min(4095, positions[motorId] + delta));
+    updateMotorDisplay(motorId, positions[motorId]);
+  }
 }
 
 async function loadPorts() {
